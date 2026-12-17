@@ -4,6 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Config, Machine, Machines, Trashed } from '../types'
 import {
   alertsFor,
+  capGB,
   carryReclaim,
   cleanupText,
   DEFAULTS,
@@ -31,6 +32,7 @@ const machines = atom({ plugin: 'tidy', key: 'machines' } as const, { list: [], 
 let home = ''
 let cfg: Config = DEFAULTS
 let hasSystemd = false
+let memTotalKB = 0
 const alertMemory = newAlertMemory()
 
 const stateDir = () => `${home}/.local/state/tidy`
@@ -221,6 +223,7 @@ export const register: Register = on => {
     await update($, machines, v => ({ ...v, self, isBusy: false, isScanning: false }))
     await loadConfig($)
     hasSystemd = (await sh($, 'command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1 && echo yes')).stdout.trim() === 'yes'
+    memTotalKB = Number((await sh($, "awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null")).stdout.trim()) || 0
 
     // A command another plugin already owns is refused: the rest still starts.
     const register = (spec: Parameters<typeof $.command.register>[0]) =>
@@ -266,8 +269,9 @@ export const register: Register = on => {
           'goes away, every git command in the repository fails. Use `git worktree add <dir>` or `git archive` instead.',
       }
     }
-    if (hasSystemd && cfg.memCapGB > 0 && isHeavy(e.command)) {
-      return next({ ...e, command: wrapHeavy(e.command, `${$.plugin.root}/bin/tidy-run`, cfg.memCapGB) })
+    const cap = capGB(cfg, memTotalKB)
+    if (hasSystemd && cap > 0 && isHeavy(e.command)) {
+      return next({ ...e, command: wrapHeavy(e.command, `${$.plugin.root}/bin/tidy-run`, cap) })
     }
     return next(e)
   }).catch(($, e, next) => next(e))

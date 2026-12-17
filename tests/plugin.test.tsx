@@ -27,6 +27,8 @@ function engine(
         ? 'box\n'
         : script.includes('show-environment')
           ? 'yes\n'
+          : script.includes('/proc/meminfo')
+            ? '32505856\n'
           : script.includes('/reports/*.json')
             ? SAVED + '\n'
             : ''
@@ -63,9 +65,17 @@ test('Bash calls: your own files go to the trash, other ways of destroying them 
   const wt: any = await $.tool.call({ tool: 'Bash', command: 'git config core.worktree /tmp/scratch/x' })
   expect(String(wt.deny)).toContain('core.worktree')
   const build: any = await $.tool.call({ tool: 'Bash', command: './gradlew test' })
-  expect(String(build.result?.ran)).toMatch(/bin\/tidy-run' -m 8G -- bash -c '\.\/gradlew test'$/)
+  // No memCapGB set: half of a 31 GB machine.
+  expect(String(build.result?.ran)).toMatch(/bin\/tidy-run' -m 15G -- bash -c '\.\/gradlew test'$/)
   const plain: any = await $.tool.call({ tool: 'Bash', command: 'ls -la' })
   expect(plain.result?.ran).toBe('ls -la')
+})
+
+test('a memCapGB set in the config wins over the default', async ($, on) => {
+  engine(on, [], '{"memCapGB":12}')
+  await start($)
+  const build: any = await $.tool.call({ tool: 'Bash', command: './gradlew test' })
+  expect(String(build.result?.ran)).toContain("-m 12G -- bash -c")
 })
 
 test('memCapGB 0 turns the cap off', async ($, on) => {

@@ -8,7 +8,9 @@ export const DEFAULTS: Config = {
   protect: ['Desktop', 'Documents', 'Downloads', 'Music', 'Pictures', 'Videos', 'Movies'],
   memAlertGB: 3,
   diskAlertPercent: 90,
-  memCapGB: 8,
+  // -1: half the machine's memory (see capGB). A fixed 8 GB killed Android
+  // release builds on a 32 GB machine.
+  memCapGB: -1,
   scanRoots: ['~'],
   staleDays: 14,
   collectMinutes: 30,
@@ -55,6 +57,13 @@ function labelsOf(v: unknown): Record<string, string> {
     for (const [k, l] of Object.entries(v as Record<string, unknown>)) if (typeof l === 'string' && l.trim()) out[k] = l.trim()
   }
   return out
+}
+
+// The memory cap for builds, in GB: memCapGB when set (0 = off), else half the
+// machine's memory and never under 4 GB. memTotalKB is /proc/meminfo's MemTotal.
+export function capGB(cfg: Config, memTotalKB: number): number {
+  if (cfg.memCapGB >= 0) return cfg.memCapGB
+  return Math.max(4, Math.floor(memTotalKB / 1048576 / 2))
 }
 
 // The name a machine is shown under.

@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   alertsFor,
+  capGB,
   carryReclaim,
   cleanupText,
   DEFAULTS,
@@ -60,6 +61,16 @@ test('heavy builds get a memory cap, quoted safely', async () => {
   expect(wrapHeavy("echo 'hi' && make", '/p/bin/tidy-run', 8)).toBe(
     `'/p/bin/tidy-run' -m 8G -- bash -c 'echo '\\''hi'\\'' && make'`,
   )
+})
+
+test('the build cap is half the memory unless set, never under 4 GB', async () => {
+  const gb = (n: number) => n * 1048576
+  expect(capGB(DEFAULTS, gb(32))).toBe(16)
+  expect(capGB(DEFAULTS, gb(16))).toBe(8)
+  expect(capGB(DEFAULTS, gb(6))).toBe(4)
+  expect(capGB(DEFAULTS, 0)).toBe(4)
+  expect(capGB(parseConfig('{"memCapGB":12}'), gb(32))).toBe(12)
+  expect(capGB(parseConfig('{"memCapGB":0}'), gb(32))).toBe(0)
 })
 
 test('config: defaults, additions and bad input', async () => {

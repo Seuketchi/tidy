@@ -9,7 +9,7 @@ export type Config = {
   memAlertGB: number
   /** Alert when a machine's fullest disk reaches this percentage. */
   diskAlertPercent: number
-  /** Memory cap for builds and test runs Claude starts (Linux with systemd); 0 turns it off. */
+  /** Memory cap for builds and test runs Claude starts (Linux with systemd); 0 turns it off, -1 (the default) is half the machine's memory. */
   memCapGB: number
   /** Where the deep scan looks for build output and finished worktrees. */
   scanRoots: string[]

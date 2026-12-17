@@ -9,7 +9,7 @@ See what is filling your machines, and clean it up safely, from inside Claude Co
 - **Guards on what Claude runs:**
   - Other ways of destroying your files (`find -delete`, a Python or Node delete, `rsync --delete`, `git clean`, moving them to `/tmp`, writing over them) are refused.
   - `git config core.worktree` is refused. It points a repository at another folder, and when that folder goes away every git command in the repository fails.
-  - Builds and test runs (`gradle`, `mvn`, `cargo`, `flutter test`, `npm run build` and the like) run under a memory cap on Linux, so one runaway job dies alone instead of freezing the machine.
+  - Builds and test runs (`gradle`, `mvn`, `cargo`, `flutter test`, `npm run build` and the like) run under a memory cap on Linux (half the machine's memory by default), so one runaway job dies alone instead of freezing the machine.
 - **Alerts** when a machine runs low on memory, a disk passes 90%, or a process gets killed for lack of memory.
 
 ## How it works
@@ -161,7 +161,7 @@ Everything works with no config. To add machines or change limits, create `~/.co
 | `protect` | `[]` | More folders where deleting is refused: names under home (`"Archive"`) or absolute paths. Added to Desktop, Documents, Downloads, Music, Pictures, Videos and Movies. `protectOnly` replaces that list. |
 | `memAlertGB` | `3` | Alert when a machine has less memory available. |
 | `diskAlertPercent` | `90` | Alert when a machine's fullest disk reaches this. |
-| `memCapGB` | `8` | Memory cap for builds and test runs. `0` turns it off. |
+| `memCapGB` | half the RAM | Memory cap for builds and test runs, in GB (never under 4 by default). An Android release build needs 10 or more. `0` turns it off. |
 | `scanRoots` | `["~"]` | Where the deep scan looks. |
 | `staleDays` | `14` | Build output and worktrees untouched this long count as reclaimable. |
 | `collectMinutes` | `30` | How often other machines are asked. |

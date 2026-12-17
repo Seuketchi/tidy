@@ -3,7 +3,7 @@
   "protect": ["Archive", "/srv/media"],
   "memAlertGB": 3,
   "diskAlertPercent": 90,
-  "memCapGB": 8,
+  "memCapGB": 12,
   "scanRoots": ["~"],
   "staleDays": 14,
   "collectMinutes": 30,
