@@ -24,15 +24,30 @@ docker system df 2>/dev/null                                    # images, contai
 
 For memory, name the process, its parent chain and what started it (`ps -o pid,ppid,rss,etime,args`). On Linux, check `journalctl -k --since "24 hours ago" | grep -i 'killed process'` for crashes.
 
+### Use the specialists when they are installed
+
+Dedicated tools know their job better than a pass with `du`. The report's `tools` list says which are on the machine (`command -v <tool>` elsewhere). Use them to *find* and *preview* only: whatever they turn up still goes through step 3's list, and the person's own files still go to the trash. Never use a tool's own delete. Flags vary by version, so check `<tool> --help` before the first use.
+
+| Tool | Use it for | Read-only way in |
+| --- | --- | --- |
+| `gdu`, `dust`, `ncdu` | what fills a disk, much faster than `du` | `gdu -n <dir>`, `dust -d 2 <dir>`, `ncdu -o - -x <dir>` (JSON) |
+| `kondo` | build folders across many languages | its listing, without confirming a clean |
+| `bleachbit` | app and system caches it knows how to clear safely | `bleachbit --list-cleaners`, then `bleachbit --preview <cleaner…>`; clean with `bleachbit --clean <cleaner…>` once picked |
+| `czkawka_cli` | duplicate files, similar photos, big files | `czkawka_cli dup -d <dir>`, `czkawka_cli image -d <dir>`, `czkawka_cli big -d <dir>` |
+
+When one would have helped and is missing, say so in one line with the install command (for example `sudo apt install gdu` or `brew install gdu`), and carry on without it.
+
+For memory: when the report shows out-of-memory kills and neither `earlyoom` nor `systemd-oomd` is running (`systemctl is-active earlyoom systemd-oomd`), suggest installing `earlyoom`. It frees memory before the machine freezes, all the time, not only while Claude is open.
+
 ## 2. Sort what you found into three bins
 
 | Bin | Examples | How it goes |
 | --- | --- | --- |
 | Rebuildable | `target/`, `build/`, `.dart_tool/`, `node_modules/`, `.venv/`, `.next/`; caches (`~/.cache/*`, `~/Library/Caches/*`, `~/.gradle/caches`, `~/.npm/_cacache`, `~/.cargo/registry`); stopped containers, unused images; finished worktrees | `rm -rf`, `docker … prune`, `git worktree remove` |
-| The person's own files | Downloads, Desktop, Documents, Pictures, Videos/Movies, Music, and anything in the config's `protect` | move to the trash (`gio trash`/`trash-put` on Linux, `trash` on macOS) or into an archive folder, never `rm` |
+| The person's own files | Downloads, Desktop, Documents, Pictures, Videos/Movies, Music, and anything in the config's `protect` | `tidy-trash <path>…`: to the trash, listed under "Recently removed" with Preview and Restore, emptied after `trashDays`. Never `rm` |
 | Needs root | system logs (`journalctl --vacuum-size`), old snap revisions, package caches (`apt autoremove`, `dnf autoremove`, `brew cleanup`) | give the person the command to run with sudo themselves |
 
-The plugin refuses `rm` in protected folders. That is on purpose: do not work around it.
+The plugin turns a plain `rm` of the person's files into `tidy-trash`, and refuses other ways of destroying them. That is on purpose: do not work around it.
 
 ## 3. Show the dry-run list, then wait
 

@@ -53,7 +53,8 @@ if [ "$os" = Linux ]; then
 fi
 
 tools=""
-for t in systemctl journalctl docker podman brew apt dnf pacman snap flatpak git cargo flutter npm; do
+for t in systemctl journalctl docker podman brew apt dnf pacman snap flatpak git cargo flutter npm \
+         gdu dust ncdu kondo bleachbit czkawka_cli earlyoom; do
   command -v "$t" >/dev/null 2>&1 && tools="$tools${tools:+,}\"$t\""
 done
 
