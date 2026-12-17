@@ -173,6 +173,7 @@ Everything works with no config. To add machines or change limits, create `~/.co
 | `staleDays` | `14` | Build output and worktrees untouched this long count as reclaimable. |
 | `collectMinutes` | `30` | How often other machines are asked. |
 | `deepHours` | `6` | How often the deep scan runs. |
+| `labels` | `{}` | Display names for machines, by host name: `{ "android-7f3a": "tablet" }`. `/tidy tablet` then works too. |
 
 Changes are read on the next collection, with no restart.
 

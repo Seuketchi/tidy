@@ -13,6 +13,7 @@ export const DEFAULTS: Config = {
   staleDays: 14,
   collectMinutes: 30,
   deepHours: 6,
+  labels: {},
 }
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d)
@@ -40,8 +41,20 @@ export function parseConfig(text: string | undefined): Config {
     staleDays: Math.max(1, num(raw.staleDays, DEFAULTS.staleDays)),
     collectMinutes: Math.max(5, num(raw.collectMinutes, DEFAULTS.collectMinutes)),
     deepHours: Math.max(1, num(raw.deepHours, DEFAULTS.deepHours)),
+    labels: labelsOf(raw.labels),
   }
 }
+
+function labelsOf(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (v && typeof v === 'object' && !Array.isArray(v)) {
+    for (const [k, l] of Object.entries(v as Record<string, unknown>)) if (typeof l === 'string' && l.trim()) out[k] = l.trim()
+  }
+  return out
+}
+
+// The name a machine is shown under.
+export const labelOf = (host: string, cfg: Config) => cfg.labels[host] ?? host
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -200,23 +213,24 @@ const ALERT_EVERY_MS = 10 * 60_000
 export function alertsFor(machines: readonly Machine[], cfg: Config, now: number, mem: AlertMemory): string[] {
   const out: string[] = []
   for (const m of machines) {
+    const name = labelOf(m.host, cfg)
     if (m.error || now - m.at > 2 * cfg.collectMinutes * 60_000) continue
     if (m.memTotal > 0 && m.memAvail < cfg.memAlertGB * 1024 ** 3 && now - (mem.lowAt.get(m.host) ?? 0) > ALERT_EVERY_MS) {
       mem.lowAt.set(m.host, now)
       const top = m.top[0]
       out.push(
-        `${m.host}: memory low, ${(m.memAvail / 1024 ** 3).toFixed(1)} GB available` +
+        `${name}: memory low, ${(m.memAvail / 1024 ** 3).toFixed(1)} GB available` +
           (top ? ` (biggest: ${top.name} ${(top.mb / 1024).toFixed(1)} GB)` : ''),
       )
     }
     const pct = m.diskTotal > 0 ? (m.diskUsed / m.diskTotal) * 100 : 0
     if (pct >= cfg.diskAlertPercent && now - (mem.fullAt.get(m.host) ?? 0) > 6 * 60 * 60_000) {
       mem.fullAt.set(m.host, now)
-      out.push(`${m.host}: disk ${m.diskMount} is ${Math.round(pct)}% full`)
+      out.push(`${name}: disk ${m.diskMount} is ${Math.round(pct)}% full`)
     }
     const seen = mem.oomSeen.get(m.host)
     if (seen !== undefined && m.oom24h > seen) {
-      out.push(`${m.host}: a process was killed for lack of memory${m.lastKill ? ` (${m.lastKill})` : ''}`)
+      out.push(`${name}: a process was killed for lack of memory${m.lastKill ? ` (${m.lastKill})` : ''}`)
     }
     mem.oomSeen.set(m.host, m.oom24h)
   }

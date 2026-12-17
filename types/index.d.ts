@@ -19,6 +19,8 @@ export type Config = {
   collectMinutes: number
   /** How often the deep scan runs. */
   deepHours: number
+  /** Display names for machines, by host name: { "android-7f3a": "tablet" }. */
+  labels: Record<string, string>
 }
 
 export type Proc = { name: string; mb: number }

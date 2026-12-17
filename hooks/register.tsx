@@ -10,6 +10,7 @@ import {
   fromSaved,
   isDelete,
   isHeavy,
+  labelOf,
   newAlertMemory,
   parseConfig,
   parseReport,
@@ -241,14 +242,16 @@ export const register: Register = on => {
     const state = await read($, machines)
     const asked = e.args.trim()
     const host = asked === '' || asked === 'local' ? state.self : asked
+    const byLabel = Object.entries(cfg.labels).find(([, l]) => l === asked)?.[0]
     const known = [state.self, ...cfg.hosts]
-    if (!known.includes(host)) {
+    const target = byLabel && known.includes(byLabel) ? byLabel : host
+    if (!known.includes(target)) {
       return { text: `"${host}" is not one of your machines: ${known.join(', ')}. Add it to "hosts" in ${configPath()}.` }
     }
-    const text = cleanupText(host, state.self)
+    const text = cleanupText(target, state.self)
     // A command's own hook may not submit (it holds the turn): send it just after.
     $.clock.after(0, () => void $.prompt.submit({ text }))
-    return { text: `Starting cleanup of ${host}.` }
+    return { text: `Starting cleanup of ${labelOf(target, cfg)}.` }
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -288,7 +291,7 @@ export const register: Register = on => {
             <Box flexDirection="column">
               <Box justifyContent="space-between">
                 <Text bold>
-                  {m.host}
+                  {labelOf(m.host, cfg)}
                   {m.host === v.self ? <Text dimColor> (this machine)</Text> : ''}
                 </Text>
                 <Box gap={1}>

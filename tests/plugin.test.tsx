@@ -101,3 +101,19 @@ test('the pane shows each machine with what can be freed, on every surface', asy
   await new Promise<void>(r => setTimeout(() => r(), 50))
   expect(sent[0]).toContain('Clean up this machine')
 })
+
+test('labels show in the pane, and /tidy takes a label', async ($, on) => {
+  const sent: string[] = []
+  engine(on, sent, '{"hosts":["far"],"labels":{"box":"laptop","far":"devbox"}}')
+  await start($)
+  const ui = await $.ui.mount({
+    plugin: 'tidy', component: 'Pane', requestId: 'tidy', surface: 'terminal',
+    props: { title: 'Tidy', isFocused: false, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
+  } as any)
+  expect(await ui.find({ type: 'Text', text: /^laptop/ })).toBeDefined()
+  await ui.unmount()
+  const r: any = await $.command.run({ command: 'tidy', args: 'devbox' } as any)
+  expect(r.text).toBe('Starting cleanup of devbox.')
+  await new Promise<void>(res => setTimeout(() => res(), 50))
+  expect(sent[0]).toContain('Clean up far (over SSH)')
+})

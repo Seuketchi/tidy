@@ -7,5 +7,6 @@
   "scanRoots": ["~"],
   "staleDays": 14,
   "collectMinutes": 30,
-  "deepHours": 6
+  "deepHours": 6,
+  "labels": { "homeserver": "server" }
 }

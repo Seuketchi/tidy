@@ -116,3 +116,10 @@ test('the cleanup request names the machine', async () => {
   expect(cleanupText('box', 'box')).toContain('Clean up this machine')
   expect(cleanupText('devbox', 'box')).toContain('Clean up devbox (over SSH)')
 })
+
+test('labels: display names for machines, used in alerts', async () => {
+  const c = parseConfig(JSON.stringify({ labels: { 'android-7f3a': 'tablet', bad: 3, empty: ' ' } }))
+  expect(c.labels).toEqual({ 'android-7f3a': 'tablet' })
+  const m = parseReport(JSON.stringify({ ...REPORT, host: 'android-7f3a' }))!
+  expect(alertsFor([m], c, 1_800_000_000_000 + 60_000, newAlertMemory())[0]).toContain('tablet: memory low')
+})
