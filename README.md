@@ -11,6 +11,124 @@ See what is filling your machines, and clean it up safely, from inside Claude Co
   - Builds and test runs (`gradle`, `mvn`, `cargo`, `flutter test`, `npm run build` and the like) run under a memory cap on Linux, so one runaway job dies alone instead of freezing the machine.
 - **Alerts** when a machine runs low on memory, a disk passes 90%, or a process gets killed for lack of memory.
 
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph machines["Your machines"]
+        L["this machine<br/>every minute"]
+        D["devbox<br/>every 30 min, over SSH"]
+        S["homeserver<br/>every 30 min, over SSH"]
+    end
+    R["tidy-report<br/>read-only JSON"]
+    P["Tidy pane<br/>+ alerts"]
+    C["/tidy or Clean up"]
+    M["measure"]
+    X["dry-run list"]
+    Y{"you pick"}
+    Z["delete only<br/>what you picked"]
+
+    L --> R
+    D --> R
+    S --> R
+    R --> P
+    P --> C --> M --> X --> Y --> Z
+```
+
+Every Bash command Claude runs passes the guards first:
+
+```mermaid
+flowchart LR
+    B["Bash command"] --> G1{"rm in Downloads,<br/>Documents, …?"}
+    G1 -- yes --> N1["refused:<br/>use the trash"]
+    G1 -- no --> G2{"git config<br/>core.worktree?"}
+    G2 -- yes --> N2["refused"]
+    G2 -- no --> G3{"build or test run?"}
+    G3 -- yes --> W["runs under a<br/>memory cap"]
+    G3 -- no --> OK["runs as is"]
+```
+
+## What it looks like
+
+The pane, beside the chat:
+
+```text
+Machines                                        [Collect now] [Scan]
+
+laptop (this machine)                           just now  [Clean up]
+disk                                       38% · 575 GB free
+████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+memory                                      21.4 GB available
+██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
+5 killed for lack of memory in 24 h · last: java 5.9 GB
+Can free 24.2 GB of old build output (56 folders), 26 finished worktrees (1.4 GB)
+top: chrome 2.9 GB · claude 1.9 GB · node 0.4 GB
+
+devbox                                           12m ago  [Clean up]
+disk /home                                 79% · 33 GB free
+███████████████████████████████████████████░░░░░░░░░░░
+memory                                       7.3 GB available
+████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░
+Can free 26.0 GB of old build output (191 folders)
+top: figma-linux 3.8 GB · claude 2.5 GB · blender 1.4 GB
+
+Machines and limits: ~/.config/tidy/config.json
+```
+
+A cleanup with `/tidy devbox`, shortened:
+
+```text
+> /tidy devbox
+
+devbox's /home is 79% full (33 GB free). Nothing was killed for lack
+of memory in the last 24 hours.
+
+Safe to delete (about 40 GB):
+  Build output untouched for 14+ days, 191 folders      26.0 GB
+  Docker images no container uses                        8.4 GB
+  Caches: gradle 3.5, cargo 1.8, chrome 1.5, npm 0.7     7.5 GB
+
+Keeping: build folders changed in the last 2 days (a build is running
+in one of them), ~/.pub-cache, and Docker's 2 named volumes.
+
+Which of these should I remove?
+
+> all three
+
+Removed 191 build folders, 31 unused images and the caches.
+devbox /home: 79% -> 49% full (33 GB -> 77 GB free).
+```
+
+What a guard says when Claude tries to delete your own files:
+
+```text
+tidy: deleting in a protected folder (Desktop, Documents, Downloads,
+Music, Pictures, Videos, Movies, Archive) is blocked. Move it to the
+trash instead, so it can be undone: `gio trash <path>` (or
+`trash-put`) on Linux, `trash <path>` on macOS.
+```
+
+A report from `bin/tidy-report --deep 14 ~/code`, trimmed:
+
+```json
+{
+  "host": "devbox",
+  "os": "Linux",
+  "disk": { "total": 168372236288, "used": 133147291648 },
+  "disks": [
+    { "mount": "/", "total": 57703313408, "used": 20249886720 },
+    { "mount": "/home", "total": 168372236288, "used": 133147291648 }
+  ],
+  "mem": { "total": 24697036800, "avail": 7838273536 },
+  "top": [{ "name": "figma-linux", "mb": 3769 }, { "name": "claude", "mb": 2508 }],
+  "oom24h": 0,
+  "reclaim": {
+    "days": 14, "buildGB": 26.0, "buildDirs": 191, "worktreesGB": 0.3, "worktrees": 5,
+    "biggest": [{ "path": "~/code/mobile-app/build", "gb": 6.9 }, { "path": "~/code/api/target", "gb": 5.0 }]
+  }
+}
+```
+
 ## Install
 
 At the prompt of a Claude Code terminal session:
