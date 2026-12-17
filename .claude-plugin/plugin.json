@@ -1,0 +1,19 @@
+{
+  "name": "tidy",
+  "description": "See what is filling your machines and clean it up safely: disk, memory and leftover build output across every machine you SSH into, a guard against deleting your own files, and memory caps for heavy builds.",
+  "author": {
+    "name": "Seuketchi"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/Seuketchi/tidy",
+  "repository": "https://github.com/Seuketchi/tidy",
+  "keywords": [
+    "cleanup",
+    "disk",
+    "memory",
+    "monitoring",
+    "worktrees",
+    "ssh"
+  ],
+  "types": "./types/index.d.ts"
+}

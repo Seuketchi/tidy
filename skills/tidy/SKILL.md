@@ -1,0 +1,58 @@
+---
+name: tidy
+description: Clean up a machine (this one, or one reached over SSH) - disk, memory hogs, build output, caches, finished git worktrees, Downloads and Desktop clutter. Use when the person says clean up, tidy, free space, the disk is full, what's eating memory or disk, or after an out-of-memory crash. Measures first, shows a dry-run list, deletes only what the person picks.
+---
+
+# Tidy
+
+Clean up one machine in four steps. Never skip step 3: nothing is deleted before the person has seen the list and picked from it.
+
+The tidy plugin's system-prompt note names where its scripts are (`tidy-report`, `tidy-run`), the saved reports and the config. On another machine, run every command over SSH (`ssh HOST '…'`); `tidy-report` needs nothing installed there: `ssh HOST bash -s -- --deep 14 '~' < tidy-report`.
+
+## 1. Measure
+
+Start from the saved report for the machine, or run `tidy-report --deep <staleDays> <scanRoots…>` for a fresh one: disks (every filesystem holding `/` and home; a separate `/home` is often the full one), memory and swap, top memory users, out-of-memory kills in 24 hours (Linux), and what can be freed: build output untouched for N days and finished worktrees.
+
+Then look closer where the numbers point:
+
+```bash
+du -xsh ~/* ~/.[!.]* 2>/dev/null | sort -rh | head -20        # what fills home
+du -xsh ~/.cache/* 2>/dev/null | sort -rh | head               # caches (Linux)
+du -xsh ~/Library/Caches/* 2>/dev/null | sort -rh | head       # caches (macOS)
+docker system df 2>/dev/null                                    # images, containers, volumes
+```
+
+For memory, name the process, its parent chain and what started it (`ps -o pid,ppid,rss,etime,args`). On Linux, check `journalctl -k --since "24 hours ago" | grep -i 'killed process'` for crashes.
+
+## 2. Sort what you found into three bins
+
+| Bin | Examples | How it goes |
+| --- | --- | --- |
+| Rebuildable | `target/`, `build/`, `.dart_tool/`, `node_modules/`, `.venv/`, `.next/`; caches (`~/.cache/*`, `~/Library/Caches/*`, `~/.gradle/caches`, `~/.npm/_cacache`, `~/.cargo/registry`); stopped containers, unused images; finished worktrees | `rm -rf`, `docker … prune`, `git worktree remove` |
+| The person's own files | Downloads, Desktop, Documents, Pictures, Videos/Movies, Music, and anything in the config's `protect` | move to the trash (`gio trash`/`trash-put` on Linux, `trash` on macOS) or into an archive folder, never `rm` |
+| Needs root | system logs (`journalctl --vacuum-size`), old snap revisions, package caches (`apt autoremove`, `dnf autoremove`, `brew cleanup`) | give the person the command to run with sudo themselves |
+
+The plugin refuses `rm` in protected folders. That is on purpose: do not work around it.
+
+## 3. Show the dry-run list, then wait
+
+Print what would go, with sizes, grouped by bin, and ask which to remove in one question. "All" means everything on that list and nothing more.
+
+Before listing anything as deletable, check it is not in use:
+
+- A build folder or worktree is in use when a process runs inside it (`ls -l /proc/*/cwd` on Linux, `lsof +D <dir>` anywhere) or it changed in the last `staleDays` days. Keep those unless the person insists.
+- Do not delete a package cache (`~/.pub-cache`, `~/.m2`, `~/.gradle/caches`) while a build or test that uses it is running (`pgrep -af 'gradle|flutter|dart|cargo|mvn|npm'`).
+- Named Docker volumes can hold real data such as databases: list them, never prune them unasked. `docker volume prune` without `-a` touches anonymous volumes only.
+- A file a running process holds open frees nothing when deleted: truncate it (`: > file`) instead.
+- Worktrees: `git worktree remove` (never `--force`) refuses one with uncommitted changes. A worktree whose branch has commits that exist nowhere else: say so, and offer to save those branches first (`git bundle create <file> <branches…> --not --remotes`) before deleting them. Removing a worktree keeps its branch.
+
+## 4. Delete, then report
+
+One line per bin: what went and how much. End with the free space before and after, per disk.
+
+## Traps
+
+- Never hide errors (`2>/dev/null`) on a test that decides what gets deleted: a check that fails silently reads as "old" or "unused" and deletes everything. Dry-run the list and look at it.
+- `find -newermt '7 days ago'` is GNU-only; prefer `find -mtime -7`, which works everywhere.
+- A repository's `core.worktree` setting pointing into a temporary folder breaks every git command there once the folder is gone (`fatal: Invalid path`). Fix it with `git config --file <repo>/.git/config --unset core.worktree` after backing the file up, then check `git status` before touching anything else.
+- Deleting a folder updates its parent's modification time: judge age by the files inside, not by folder times.

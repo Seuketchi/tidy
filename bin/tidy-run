@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# tidy-run: run a command with a memory cap, so one runaway build or test
+# dies alone instead of freezing the machine.
+#
+#   tidy-run [-m SIZE] -- COMMAND [ARGS…]      SIZE like 8G (default 8G)
+#
+# On Linux with a systemd user session the command runs in its own scope
+# with MemoryMax=SIZE and no swap. Elsewhere (macOS, no systemd) it just runs.
+set -u
+size=8G
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -m) size=$2; shift 2;;
+    --) shift; break;;
+    *) break;;
+  esac
+done
+[ $# -gt 0 ] || { echo "usage: tidy-run [-m SIZE] -- COMMAND [ARGS…]" >&2; exit 2; }
+if [ "$(uname -s)" = Linux ] && command -v systemd-run >/dev/null 2>&1 &&
+   systemctl --user show-environment >/dev/null 2>&1; then
+  exec systemd-run --user --scope --quiet --collect -p MemoryMax="$size" -p MemorySwapMax=0 -- "$@"
+fi
+exec "$@"

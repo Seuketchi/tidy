@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# tidy-report: one JSON line describing this machine. Read-only.
+#
+#   tidy-report                    disk, memory, swap, top memory users, OOM kills
+#   tidy-report --deep DAYS ROOT…  also what can be freed under ROOT: build output
+#                                  with no file changed in DAYS days (not tracked
+#                                  by git) and finished git worktrees
+#
+# Works on Linux and macOS with bash 3.2+, POSIX tools and (for --deep) git.
+# It can run on a machine where nothing is installed: ssh host bash -s < tidy-report
+set -u
+LC_ALL=C; export LC_ALL
+
+esc() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '%s' "$s"; }
+os=$(uname -s)
+host=$(uname -n | cut -d. -f1)
+
+# Disks: every distinct filesystem holding / or $HOME; "disk" is the fullest.
+disks=$(df -Pk / "$HOME" 2>/dev/null | awk 'NR>1 && !seen[$1]++ {printf "%s{\"mount\":\"%s\",\"total\":%.0f,\"used\":%.0f}", (n++?",":""), $6, $2*1024, $3*1024}')
+read -r dtotal dused <<EOT
+$(df -Pk / "$HOME" 2>/dev/null | awk 'NR>1 {p=($2>0)?$3/$2:0; if (p>=best) {best=p; t=$2*1024; u=$3*1024}} END{printf "%.0f %.0f", t, u}')
+EOT
+
+# Memory and swap, in bytes.
+if [ "$os" = Darwin ]; then
+  mtotal=$(sysctl -n hw.memsize)
+  mavail=$(vm_stat | awk -v ps="$(pagesize)" '/Pages (free|inactive|speculative)/ {gsub(/\./,"",$NF); s+=$NF} END{printf "%.0f", s*ps}')
+  read -r stotal sfree <<EOT
+$(sysctl -n vm.swapusage | awk '{for(i=1;i<=NF;i++){if($i=="total")t=$(i+2); if($i=="free")f=$(i+2)}; gsub(/M/,"",t); gsub(/M/,"",f); printf "%.0f %.0f", t*1048576, f*1048576}')
+EOT
+else
+  m() { awk -v k="$1" '$1==k":" {printf "%.0f", $2*1024}' /proc/meminfo; }
+  mtotal=$(m MemTotal); mavail=$(m MemAvailable); stotal=$(m SwapTotal); sfree=$(m SwapFree)
+fi
+
+# Top 5 memory users, summed by program name.
+top=$(ps -axo rss=,comm= 2>/dev/null | awk '{n=$2; for(i=3;i<=NF;i++) n=n" "$i; sub(/.*\//,"",n); a[n]+=$1} END{for(k in a) print a[k]"\t"k}' |
+  sort -rn | head -5 | awk -F'\t' '{n=$2; gsub(/\\/,"\\\\",n); gsub(/"/,"\\\"",n); printf "%s{\"name\":\"%s\",\"mb\":%d}", (NR>1?",":""), n, $1/1024}')
+
+# Out-of-memory kills in the last 24 hours (Linux; macOS does not log them the same way).
+kills=0; lastkill=""; oom=false
+if [ "$os" = Linux ]; then
+  oom=true
+  if command -v journalctl >/dev/null 2>&1; then
+    k=$(journalctl -k --since "24 hours ago" --no-pager -q 2>/dev/null | grep 'Killed process' || true)
+  else
+    k=$(dmesg 2>/dev/null | grep 'Killed process' || true)
+  fi
+  if [ -n "$k" ]; then
+    kills=$(printf '%s\n' "$k" | grep -oE 'Killed process [0-9]+' | sort -u | wc -l | tr -d ' ')
+    lastkill=$(printf '%s\n' "$k" | tail -1 | sed -E 's/.*Killed process [0-9]+ \(([^)]*)\).*anon-rss:([0-9]+)kB.*/\1 \2/' | awk 'NF==2 {printf "%s %.1f GB", $1, $2/1048576}')
+  fi
+fi
+
+tools=""
+for t in systemctl journalctl docker podman brew apt dnf pacman snap flatpak git cargo flutter npm; do
+  command -v "$t" >/dev/null 2>&1 && tools="$tools${tools:+,}\"$t\""
+done
+
+# --deep: what can be freed.
+reclaim=""
+if [ "${1:-}" = --deep ]; then
+  days=${2:-14}; shift 2 2>/dev/null || shift $#
+  [ $# -gt 0 ] || set -- "$HOME"
+  tmp=$(mktemp "${TMPDIR:-/tmp}/tidy-report.XXXXXX")
+  # Build output: well-known output folder names, not tracked by git, with no
+  # file changed in $days days.
+  for root in "$@"; do
+    root=${root/#\~/$HOME}
+    [ -d "$root" ] || continue
+    find "$root" -xdev -maxdepth 7 -type d -not -path "*/.git/*" \( -name target -o -name build -o -name node_modules \
+      -o -name .dart_tool -o -name .next -o -name .venv -o -name venv \) -prune -print 2>/dev/null
+  done | while IFS= read -r d; do
+    parent=${d%/*}; name=${d##*/}
+    if git -C "$parent" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
+       [ -n "$(git -C "$parent" ls-files -- "$name" 2>/dev/null | head -1)" ]; then continue; fi
+    [ -n "$(find "$d" -mtime -"$days" -print 2>/dev/null | head -1)" ] && continue
+    kb=$(du -sk "$d" 2>/dev/null | cut -f1)
+    printf 'B\t%s\t%s\n' "${kb:-0}" "$d"
+  done >> "$tmp"
+  # Finished worktrees: linked git worktrees that are clean, merged into the
+  # default branch, and with no commit in $days days.
+  if command -v git >/dev/null 2>&1; then
+    for root in "$@"; do
+      root=${root/#\~/$HOME}
+      [ -d "$root" ] && find "$root" -xdev -maxdepth 6 -name .git -type f -not -path '*/node_modules/*' 2>/dev/null
+    done | while IFS= read -r g; do
+      wt=${g%/.git}
+      [ -z "$(git -C "$wt" status --porcelain 2>/dev/null | head -1)" ] || continue
+      base=$(git -C "$wt" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null); base=${base:-origin/main}
+      git -C "$wt" merge-base --is-ancestor HEAD "$base" 2>/dev/null || continue
+      [ -n "$(git -C "$wt" log -1 --since="$days days ago" --format=%h 2>/dev/null)" ] && continue
+      kb=$(du -sk "$wt" 2>/dev/null | cut -f1)
+      printf 'W\t%s\t%s\n' "${kb:-0}" "$wt"
+    done >> "$tmp"
+  fi
+  reclaim=$(awk -F'\t' -v days="$days" '
+    $1=="B" {bk+=$2; bn++;} 
+    $1=="W" {wk+=$2; wn++}
+    END {printf "\"reclaim\":{\"days\":%d,\"buildGB\":%.1f,\"buildDirs\":%d,\"worktreesGB\":%.1f,\"worktrees\":%d", days, bk/1048576, bn, wk/1048576, wn}' "$tmp")
+  biggest=$(awk -F'\t' '$1=="B"' "$tmp" | sort -t$'\t' -k2,2 -rn | head -5 |
+    awk -F'\t' -v home="$HOME" '{p=$3; if (index(p, home)==1) p="~" substr(p, length(home)+1); gsub(/\\/,"\\\\",p); gsub(/"/,"\\\"",p); printf "%s{\"path\":\"%s\",\"gb\":%.1f}", (NR>1?",":""), p, $2/1048576}')
+  reclaim="$reclaim,\"biggest\":[$biggest]},"
+  rm -f "$tmp"
+fi
+
+printf '{"host":"%s","os":"%s","at":%s,%s"disk":{"total":%s,"used":%s},"disks":[%s],"mem":{"total":%s,"avail":%s},"swap":{"total":%s,"free":%s},"top":[%s],"oomTracked":%s,"oom24h":%s,"lastKill":"%s","tools":[%s]}\n' \
+  "$(esc "$host")" "$os" "$(date +%s)" "$reclaim" "${dtotal:-0}" "${dused:-0}" "$disks" \
+  "${mtotal:-0}" "${mavail:-0}" "${stotal:-0}" "${sfree:-0}" "$top" "$oom" "$kills" "$(esc "$lastkill")" "$tools"

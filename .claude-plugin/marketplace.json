@@ -1,0 +1,5 @@
+{
+  "name": "tidy",
+  "owner": { "name": "Seuketchi" },
+  "plugins": [{ "name": "tidy", "source": "./", "description": "See what is filling your machines and clean it up safely." }]
+}

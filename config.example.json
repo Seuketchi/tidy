@@ -1,0 +1,11 @@
+{
+  "hosts": ["devbox", "homeserver"],
+  "protect": ["Archive", "/srv/media"],
+  "memAlertGB": 3,
+  "diskAlertPercent": 90,
+  "memCapGB": 8,
+  "scanRoots": ["~"],
+  "staleDays": 14,
+  "collectMinutes": 30,
+  "deepHours": 6
+}
