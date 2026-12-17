@@ -216,10 +216,13 @@ export const register: Register = on => {
     await loadConfig($)
     hasSystemd = (await sh($, 'command -v systemd-run >/dev/null && systemctl --user show-environment >/dev/null 2>&1 && echo yes')).stdout.trim() === 'yes'
 
-    await $.command.register({ name: 'tidy-pane', description: 'Show every machine\'s disk, memory and what can be freed' })
-    await $.command.register({
+    // A command another plugin already owns is refused: the rest still starts.
+    const register = (spec: Parameters<typeof $.command.register>[0]) =>
+      $.command.register(spec).catch((err: unknown) => $.ui.toast(`${$.plugin.name}: ${String(err).slice(0, 160)}`))
+    await register({ name: 'tidy-pane', description: 'Show every machine\'s disk, memory and what can be freed' })
+    await register({
       name: 'tidy',
-      description: 'Clean up a machine with the tidy skill (dry-run list first)',
+      description: 'Clean up a machine with the tidy:cleanup skill (dry-run list first)',
       argumentHint: '[machine]',
     })
     void collect($)

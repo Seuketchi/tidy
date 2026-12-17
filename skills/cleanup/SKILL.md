@@ -1,5 +1,5 @@
 ---
-name: tidy
+name: cleanup
 description: Clean up a machine (this one, or one reached over SSH) - disk, memory hogs, build output, caches, finished git worktrees, Downloads and Desktop clutter. Use when the person says clean up, tidy, free space, the disk is full, what's eating memory or disk, or after an out-of-memory crash. Measures first, shows a dry-run list, deletes only what the person picks.
 ---
 

@@ -87,8 +87,8 @@ test('/tidy picks this machine by default, a known one by name, and refuses othe
   expect(bad.text).toContain('is not one of your machines')
   await new Promise<void>(r => setTimeout(() => r(), 50))
   expect(sent).toEqual([
-    'Clean up this machine using the tidy skill: measure it, show me the dry-run list, and delete only what I pick.',
-    'Clean up far (over SSH) using the tidy skill: measure it, show me the dry-run list, and delete only what I pick.',
+    'Clean up this machine using the tidy:cleanup skill: measure it, show me the dry-run list, and delete only what I pick.',
+    'Clean up far (over SSH) using the tidy:cleanup skill: measure it, show me the dry-run list, and delete only what I pick.',
   ])
 })
 

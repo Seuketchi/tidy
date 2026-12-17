@@ -395,5 +395,5 @@ export function alertsFor(machines: readonly Machine[], cfg: Config, now: number
 
 export function cleanupText(host: string, self: string): string {
   const where = host === self ? 'this machine' : `${host} (over SSH)`
-  return `Clean up ${where} using the tidy skill: measure it, show me the dry-run list, and delete only what I pick.`
+  return `Clean up ${where} using the tidy:cleanup skill: measure it, show me the dry-run list, and delete only what I pick.`
 }
