@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# tidy-trash: move files to the trash instead of deleting them, and keep a
+# list so they can be restored. Linux uses the desktop trash
+# (~/.local/share/Trash, the same one the file manager shows); macOS ~/.Trash.
+#
+#   tidy-trash [-r] [-f] [--] PATH…     move each PATH to the trash (rm's -r/-f/-i/-v are accepted and ignored)
+#   tidy-trash --list                    what tidy moved there, newest first (JSON lines)
+#   tidy-trash --restore ID              put one back where it was
+#   tidy-trash --purge DAYS              empty what tidy moved there more than DAYS ago
+#
+# Only what tidy moved is listed or purged; the rest of the trash is left alone.
+set -u
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/tidy"
+LOG="$STATE/trash.jsonl"
+mkdir -p "$STATE"
+
+if [ "$(uname -s)" = Darwin ]; then
+  FILES="$HOME/.Trash"; INFO=""
+else
+  T="${XDG_DATA_HOME:-$HOME/.local/share}/Trash"; FILES="$T/files"; INFO="$T/info"
+  mkdir -p "$FILES" "$INFO"
+fi
+
+esc() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '%s' "$s"; }
+urlenc() { local s=$1 out='' c i; for ((i = 0; i < ${#s}; i++)); do c=${s:i:1}
+  case "$c" in [A-Za-z0-9/._~-]) out+=$c;; *) out+=$(printf '%%%02X' "'$c");; esac; done; printf '%s' "$out"; }
+abspath() { case "$1" in /*) printf '%s' "$1";; *) printf '%s/%s' "$PWD" "$1";; esac; }
+
+trash_one() {
+  local src name base n=1 target now id size
+  src=$(abspath "$1"); src=${src%/}
+  [ -e "$src" ] || [ -L "$src" ] || { echo "tidy-trash: $1: no such file" >&2; return 1; }
+  base=${src##*/}; name=$base
+  while [ -e "$FILES/$name" ] || { [ -n "$INFO" ] && [ -e "$INFO/$name.trashinfo" ]; }; do
+    n=$((n + 1)); name="$base.$n"
+  done
+  now=$(date +%s)
+  if [ -n "$INFO" ]; then
+    printf '[Trash Info]\nPath=%s\nDeletionDate=%s\n' "$(urlenc "$src")" "$(date +%Y-%m-%dT%H:%M:%S)" > "$INFO/$name.trashinfo"
+  fi
+  size=$(du -sk "$src" 2>/dev/null | cut -f1)
+  if ! mv -- "$src" "$FILES/$name"; then
+    [ -n "$INFO" ] && rm -f -- "$INFO/$name.trashinfo"
+    return 1
+  fi
+  id="$now-$name"
+  printf '{"id":"%s","at":%s,"path":"%s","trashed":"%s","kb":%s}\n' \
+    "$(esc "$id")" "$now" "$(esc "$src")" "$(esc "$name")" "${size:-0}" >> "$LOG"
+}
+
+# Entries still in the trash, newest first.
+list() {
+  [ -f "$LOG" ] || return 0
+  tail -r "$LOG" 2>/dev/null || tac "$LOG" 2>/dev/null
+}
+field() { sed -n "s/.*\"$1\":\"\\([^\"]*\\)\".*/\\1/p"; }
+num() { sed -n "s/.*\"$1\":\\([0-9]*\\).*/\\1/p"; }
+
+case "${1:-}" in
+  --list)
+    list | while IFS= read -r line; do
+      name=$(printf '%s' "$line" | field trashed)
+      [ -e "$FILES/$name" ] || [ -L "$FILES/$name" ] && printf '%s\n' "$line"
+    done
+    ;;
+  --restore)
+    id=${2:?usage: tidy-trash --restore ID}
+    line=$(grep -F "\"id\":\"$(esc "$id")\"" "$LOG" 2>/dev/null | tail -1)
+    [ -n "$line" ] || { echo "tidy-trash: no entry $id" >&2; exit 1; }
+    name=$(printf '%s' "$line" | field trashed); dest=$(printf '%s' "$line" | field path)
+    [ -e "$FILES/$name" ] || [ -L "$FILES/$name" ] || { echo "tidy-trash: $id is no longer in the trash" >&2; exit 1; }
+    [ -e "$dest" ] && { echo "tidy-trash: $dest exists; not overwriting it" >&2; exit 1; }
+    mkdir -p -- "${dest%/*}" && mv -- "$FILES/$name" "$dest" && { [ -z "$INFO" ] || rm -f -- "$INFO/$name.trashinfo"; } &&
+      echo "restored $dest"
+    ;;
+  --purge)
+    days=${2:?usage: tidy-trash --purge DAYS}
+    cutoff=$(( $(date +%s) - days * 86400 )); freed=0; count=0
+    list | while IFS= read -r line; do
+      at=$(printf '%s' "$line" | num at); name=$(printf '%s' "$line" | field trashed)
+      [ -n "$at" ] && [ "$at" -lt "$cutoff" ] || continue
+      [ -e "$FILES/$name" ] || [ -L "$FILES/$name" ] || continue
+      rm -rf -- "${FILES:?}/$name" && { [ -z "$INFO" ] || rm -f -- "$INFO/$name.trashinfo"; } && echo "purged $name"
+    done
+    ;;
+  -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)
+    status=0; paths=0
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --) shift; break;;
+        -*) shift;;              # rm's flags (-r, -f, -rf, -i, -v): a move needs none of them
+        *) break;;
+      esac
+    done
+    for p in "$@"; do paths=$((paths + 1)); trash_one "$p" || status=1; done
+    [ "$paths" -gt 0 ] || { echo "usage: tidy-trash PATH…" >&2; exit 2; }
+    exit $status
+    ;;
+esac

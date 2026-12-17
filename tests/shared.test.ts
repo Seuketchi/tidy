@@ -10,8 +10,10 @@ import {
   newAlertMemory,
   parseConfig,
   parseReport,
+  planRemoval,
   setsCoreWorktree,
   touchesProtected,
+  words,
   wrapHeavy,
 } from '../hooks/shared'
 
@@ -122,4 +124,57 @@ test('labels: display names for machines, used in alerts', async () => {
   expect(c.labels).toEqual({ 'android-7f3a': 'tablet' })
   const m = parseReport(JSON.stringify({ ...REPORT, host: 'android-7f3a' }))!
   expect(alertsFor([m], c, 1_800_000_000_000 + 60_000, newAlertMemory())[0]).toContain('tablet: memory low')
+})
+
+const TRASH = '/p/bin/tidy-trash'
+const plan = (command: string, cwd = HOME, cfg = DEFAULTS) => planRemoval(command, cwd, HOME, cfg, TRASH)
+
+test('a plain rm of your own files becomes a move to the trash', async () => {
+  expect(plan('rm -rf ~/Downloads/old.zip')).toEqual({ kind: 'trash', command: `'${TRASH}' -rf ~/Downloads/old.zip` })
+  expect(plan('rm "my photo.heic"', '/home/me/code')).toEqual({ kind: 'trash', command: `'${TRASH}' "my photo.heic"` })
+  expect(plan('rm ~/Pictures/*.jpg')).toEqual({ kind: 'trash', command: `'${TRASH}' ~/Pictures/*.jpg` })
+  expect(plan('rm *.mov', '/mnt/phone')).toEqual({ kind: 'trash', command: `'${TRASH}' *.mov` })
+  expect(plan('rm -f a.pdf', '/home/me/Documents/taxes').kind).toBe('trash')
+  expect(plan('command rm -- -weird.jpg', '/tmp').kind).toBe('trash')
+})
+
+test('rm of anything else passes untouched', async () => {
+  expect(plan('rm -rf ~/projects/app/build')).toEqual({ kind: 'pass' })
+  expect(plan('rm notes.txt', '/home/me/code')).toEqual({ kind: 'pass' })
+  expect(plan('ls ~/Pictures')).toEqual({ kind: 'pass' })
+  expect(plan('rm ~/Downloads-notes.txt')).toEqual({ kind: 'pass' })
+  expect(plan('rm photo.jpg', '/tmp', { ...DEFAULTS, protectMedia: false })).toEqual({ kind: 'pass' })
+})
+
+test('other ways of destroying your own files are refused', async () => {
+  expect(plan('find ~/Pictures -name "*.jpg" -delete').kind).toBe('deny')
+  expect(plan('cd ~/Desktop && rm *.png').kind).toBe('deny')
+  expect(plan(`python3 -c "import os; os.remove('trip.mp4')"`, '/home/me/code').kind).toBe('deny')
+  expect(plan('rsync -a --delete src/ ~/Pictures/').kind).toBe('deny')
+  expect(plan('git clean -fdx', '/home/me/Documents/thesis').kind).toBe('deny')
+  expect(plan('mv IMG_2001.heic /tmp/', '/home/me/code').kind).toBe('deny')
+  expect(plan('sudo rm ~/Pictures/a.jpg').kind).toBe('deny')
+  expect(plan('bash <<EOF\nrm -rf ~/Pictures/trip\nEOF').kind).toBe('deny')
+})
+
+test('commands that only mention your files, or delete other things, pass', async () => {
+  expect(plan('find . -name "*.log" -delete', '/home/me/code').kind).toBe('pass')
+  expect(plan('git clean -fdx', '/home/me/code/app').kind).toBe('pass')
+  expect(plan("cat > notes.md <<'EOF'\nNever rm ~/Pictures by hand.\nEOF").kind).toBe('pass')
+  expect(plan("tee test.ts <<'EOF'\nexpect(plan('rm -rf ~/Downloads/x')).toBe(1)\nEOF").kind).toBe('pass')
+  expect(plan('git commit -m "trash instead of rm for ~/Pictures"').kind).toBe('pass')
+})
+
+test('words: quotes and escapes kept raw, shell control refused', async () => {
+  expect(words(`rm 'a b.jpg' "c d" e\\ f`)?.map(w => w.value)).toEqual(['rm', 'a b.jpg', 'c d', 'e f'])
+  expect(words(`rm 'a b.jpg'`)?.[1]?.raw).toBe(`'a b.jpg'`)
+  expect(words('rm a; rm b')).toBeUndefined()
+  expect(words('rm $(cat list)')).toBeUndefined()
+  expect(words('rm a > b')).toBeUndefined()
+})
+
+test('core.worktree: only a git command counts, not text that mentions it', async () => {
+  expect(setsCoreWorktree('cd repo && git config core.worktree /tmp/x && echo ok')).toBe(true)
+  expect(setsCoreWorktree("python3 - <<'EOF'\n# `git config core.worktree <dir>` is risky\nEOF")).toBe(false)
+  expect(setsCoreWorktree('git commit -m "refuse git config core.worktree"')).toBe(false)
 })

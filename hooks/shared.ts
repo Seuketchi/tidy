@@ -14,6 +14,8 @@ export const DEFAULTS: Config = {
   collectMinutes: 30,
   deepHours: 6,
   labels: {},
+  protectMedia: true,
+  trashDays: 30,
 }
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d)
@@ -42,6 +44,8 @@ export function parseConfig(text: string | undefined): Config {
     collectMinutes: Math.max(5, num(raw.collectMinutes, DEFAULTS.collectMinutes)),
     deepHours: Math.max(1, num(raw.deepHours, DEFAULTS.deepHours)),
     labels: labelsOf(raw.labels),
+    protectMedia: raw.protectMedia === false ? false : DEFAULTS.protectMedia,
+    trashDays: Math.max(1, num(raw.trashDays, DEFAULTS.trashDays)),
   }
 }
 
@@ -81,11 +85,161 @@ export function touchesProtected(command: string, cwd: string, home: string, pro
   return false
 }
 
+// --- your own files: removing them moves them to the trash ---------------
+
+// Photos and videos are the owner's wherever they are.
+const MEDIA = /\.(jpe?g|heic|heif|png|gif|webp|tiff?|bmp|raw|cr2|cr3|nef|arw|dng|orf|rw2|mp4|mov|m4v|avi|mkv|3gp|webm)$/i
+const MEDIA_GLOB = /\*\.(jpe?g|heic|heif|png|gif|webp|tiff?|raw|dng|mp4|mov|m4v|mkv)\b/i
+
+// Splits a simple command line into its words, keeping each word's raw
+// spelling (quotes, globs) and its unquoted value; undefined when the line
+// holds anything a word list cannot carry safely (;, &, |, <, >, `, $( ).
+export function words(line: string): { raw: string; value: string }[] | undefined {
+  const out: { raw: string; value: string }[] = []
+  let i = 0
+  while (i < line.length) {
+    while (i < line.length && /\s/.test(line[i]!)) i++
+    if (i >= line.length) break
+    let raw = ''
+    let value = ''
+    while (i < line.length && !/\s/.test(line[i]!)) {
+      const c = line[i]!
+      if (/[;&|<>`]/.test(c) || (c === '$' && line[i + 1] === '(')) return undefined
+      if (c === "'") {
+        const j = line.indexOf("'", i + 1)
+        if (j < 0) return undefined
+        raw += line.slice(i, j + 1)
+        value += line.slice(i + 1, j)
+        i = j + 1
+      } else if (c === '"') {
+        const j = line.indexOf('"', i + 1)
+        if (j < 0) return undefined
+        const inner = line.slice(i + 1, j)
+        if (/`|\$\(/.test(inner)) return undefined
+        raw += line.slice(i, j + 1)
+        value += inner
+        i = j + 1
+      } else if (c === '\\' && i + 1 < line.length) {
+        raw += line.slice(i, i + 2)
+        value += line[i + 1]
+        i += 2
+      } else {
+        raw += c
+        value += c
+        i++
+      }
+    }
+    out.push({ raw, value })
+  }
+  return out
+}
+
+// A path as the shell would read it: ~ and $HOME expanded, relative to cwd.
+function resolvePath(value: string, cwd: string, home: string): string {
+  let p = value.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home)
+  if (!p.startsWith('/')) p = `${cwd}/${p}`
+  return p.replace(/\/+$/, '') || '/'
+}
+
+// Whether a path is the owner's own: inside a protected folder, or a photo or
+// video anywhere (when protectMedia is on).
+export function isPersonal(path: string, home: string, cfg: Config): boolean {
+  for (const p of cfg.protect) {
+    const abs = p.startsWith('/') ? p : `${home}/${p}`
+    if (path === abs || path.startsWith(`${abs}/`)) return true
+  }
+  return cfg.protectMedia && (MEDIA.test(path) || MEDIA_GLOB.test(path))
+}
+
+// Text that is written out rather than run: the body of a heredoc fed to cat
+// or tee or into a file, and commands that only print, search or record text
+// (echo, printf, grep, a commit message…). What is left is what may act on
+// files. A heredoc fed to a shell or an interpreter is kept: it runs.
+const TEXT_ONLY = /^\s*(echo|printf|grep|rg|ugrep|cat|head|tail|less|jq|ls|git\s+(commit|tag|log|show|diff|grep|notes|status|add)|gh)\b/
+
+export function codeView(command: string): string {
+  const lines = command.split('\n')
+  const out: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    const m = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/.exec(line)
+    const before = m ? line.slice(0, m.index) : ''
+    const writesOut = m && (/(^|[;&|]\s*)(cat|tee)\b/.test(before) || />\s*\S*\s*$/.test(before) || />[^|]*$/.test(line.slice(m.index)))
+    out.push(line)
+    if (m && writesOut) {
+      while (i + 1 < lines.length && lines[i + 1]!.trim() !== m[2]) i++
+    }
+  }
+  return out
+    .join('\n')
+    .split(/\n|&&|\|\||;/)
+    .filter(seg => !TEXT_ONLY.test(seg))
+    .join('\n')
+}
+
+export type Removal = { kind: 'pass' } | { kind: 'trash'; command: string } | { kind: 'deny'; reason: string }
+
+// Other ways a command can destroy files.
+const DESTROYS =
+  /os\.(remove|unlink)|shutil\.rmtree|\.unlink\(|unlinkSync|rmSync|\brimraf\b|\brsync\b[^|;&]*--delete|\bgit\s+clean\b|\btruncate\s+-s\s*0|\bmv\b[^|;&]*\s(\/tmp|\/dev\/null)(\/|\s|$)/
+
+// Decides what happens to a command that may remove the owner's files:
+// a plain `rm` of them becomes a move to the trash; anything else that would
+// destroy them is refused; the rest passes.
+export function planRemoval(command: string, cwd: string, home: string, cfg: Config, tidyTrash: string): Removal {
+  const line = command.trim()
+  const simple = /^(command\s+)?rm\s/.test(line) ? words(line) : undefined
+  if (simple) {
+    const args = simple.slice(simple[0]?.value === 'command' ? 2 : 1)
+    let afterDashes = false
+    const targets: string[] = []
+    for (const w of args) {
+      if (!afterDashes && w.value === '--') afterDashes = true
+      else if (!afterDashes && w.value.startsWith('-')) continue
+      else targets.push(w.value)
+    }
+    if (targets.some(t => isPersonal(resolvePath(t, cwd, home), home, cfg))) {
+      const q = `'${tidyTrash.replace(/'/g, `'\\''`)}'`
+      return { kind: 'trash', command: `${q} ${args.map(w => w.raw).join(' ')}` }
+    }
+    return { kind: 'pass' }
+  }
+  const code = codeView(command)
+  if (/^\s*sudo\s+rm\s/.test(code) && /^\s*sudo\s+rm\s/.test(line)) {
+    const w = words(line.replace(/^\s*sudo\s+/, ''))
+    const hit = w?.slice(1).some(x => !x.value.startsWith('-') && isPersonal(resolvePath(x.value, cwd, home), home, cfg))
+    if (hit || !w) {
+      return { kind: 'deny', reason: 'removing your own files as root is refused; use tidy-trash without sudo.' }
+    }
+    return { kind: 'pass' }
+  }
+  if (!(isDelete(code) || DESTROYS.test(code))) return { kind: 'pass' }
+  const mentionsMedia =
+    cfg.protectMedia && (MEDIA_GLOB.test(code) || code.split(/[\s"'=(),]+/).some(t => MEDIA.test(t.replace(/[*]+$/, ''))))
+  if (touchesProtected(code, cwd, home, cfg.protect) || mentionsMedia) {
+    return {
+      kind: 'deny',
+      reason:
+        `this would remove your own files (in ${cfg.protect.join(', ')}${cfg.protectMedia ? ', or photos and videos' : ''}) ` +
+        `with no way back. Use \`tidy-trash <path>…\` (${tidyTrash}) instead: it moves them to the trash, where they can be restored.`,
+    }
+  }
+  return { kind: 'pass' }
+}
+
 // `git config core.worktree <dir>` makes a repository's working folder some
 // other directory, and when that directory goes away every git command in the
-// repository fails. `git -c core.worktree=…` (one command only) is left alone.
+// repository fails. `git -c core.worktree=…` (one command only) is left alone,
+// and so is text that only mentions it (a heredoc, a commit message): only a
+// command segment that starts with git counts.
 export function setsCoreWorktree(command: string): boolean {
-  return /\bgit\b[^;&|]*\bconfig\b[^;&|]*\bcore\.worktree\b/.test(command) && !/--(get|unset)/.test(command)
+  return codeView(command)
+    .split(/\n|&&|\|\||;|\|/)
+    .some(
+      seg =>
+        /^\s*(sudo\s+)?(\S+=\S+\s+)*git\s(?:[^#]*\s)?config\s(?:[^#]*\s)?core\.worktree\b/.test(seg) &&
+        !/--(get|unset)\b/.test(seg),
+    )
 }
 
 // Builds and test runs that can eat many GB.

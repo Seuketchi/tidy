@@ -1,21 +1,21 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { Config, Machine, Machines } from '../types'
+import type { Config, Machine, Machines, Trashed } from '../types'
 import {
   alertsFor,
   carryReclaim,
   cleanupText,
   DEFAULTS,
   fromSaved,
-  isDelete,
   isHeavy,
+  isPersonal,
   labelOf,
   newAlertMemory,
   parseConfig,
   parseReport,
+  planRemoval,
   setsCoreWorktree,
-  touchesProtected,
   toSaved,
   wrapHeavy,
 } from './shared'
@@ -23,8 +23,8 @@ import {
 const PANE = 'tidy'
 // Change the tag when Machine's fields change: it declines what an older
 // version stored, which outlives a reload.
-const machines = atom({ plugin: 'tidy', key: 'machines' } as const, { list: [], self: '', isBusy: false, isScanning: false } as Machines, {
-  shape: 'machines-1',
+const machines = atom({ plugin: 'tidy', key: 'machines' } as const, { list: [], self: '', isBusy: false, isScanning: false, trashed: [] } as Machines, {
+  shape: 'machines-2',
 })
 
 // Module state: starts over on each reload.
@@ -48,6 +48,31 @@ async function loadConfig($: EngineInterface) {
     text = undefined
   }
   cfg = parseConfig(text)
+}
+
+const tidyTrash = ($: EngineInterface) => `${$.plugin.root}/bin/tidy-trash`
+
+// What tidy moved to the trash and is still there, newest first.
+async function refreshTrash($: EngineInterface) {
+  const r = await $.process.run([tidyTrash($), '--list'])
+  const trashed: Trashed[] = []
+  for (const line of r.stdout.split('\n')) {
+    try {
+      const t = JSON.parse(line) as { id?: unknown; at?: unknown; path?: unknown; kb?: unknown }
+      if (typeof t.id === 'string' && typeof t.path === 'string') {
+        trashed.push({ id: t.id, at: Number(t.at) * 1000, path: t.path, kb: Number(t.kb) || 0 })
+      }
+    } catch {
+      // not a list line
+    }
+  }
+  await update($, machines, v => ({ ...v, trashed }))
+}
+
+async function restore($: EngineInterface, id: string) {
+  const r = await $.process.run([tidyTrash($), '--restore', id])
+  $.ui.toast(r.exitCode === 0 ? r.stdout.trim().replace(home, '~') : r.stderr.trim().replace(home, '~'), { timeoutMs: 8000 })
+  await refreshTrash($)
 }
 
 async function readSaved($: EngineInterface): Promise<Machine[]> {
@@ -147,6 +172,10 @@ async function collect($: EngineInterface, force = false) {
     }
   }
   await refreshView($)
+  if (await claim($, 'purge', 24 * 60 * 60_000, false)) {
+    await $.process.run([tidyTrash($), '--purge', String(cfg.trashDays)], { timeoutMs: 120_000 })
+  }
+  await refreshTrash($)
   if (await claim($, 'deep', cfg.deepHours * 60 * 60_000, false)) void deepScan($)
 }
 
@@ -205,19 +234,21 @@ export const register: Register = on => {
     const text =
       `The tidy plugin is installed. Its scripts are in ${$.plugin.root}/bin: tidy-report (read-only JSON report; ` +
       '`--deep DAYS ROOT...` adds reclaimable build output and finished worktrees; runs on another machine with ' +
-      '`ssh HOST bash -s -- ARGS < tidy-report`) and tidy-run (`tidy-run -m 8G -- CMD` runs CMD under a memory cap). ' +
+      '`ssh HOST bash -s -- ARGS < tidy-report`), tidy-run (`tidy-run -m 8G -- CMD` runs CMD under a memory cap) and ' +
+      'tidy-trash (`tidy-trash PATH...` moves the owner\'s files to the trash so they can be restored; `--list`, `--restore ID`). ' +
+      'Remove the owner\'s own files (protected folders, photos, videos) with tidy-trash, never rm. ' +
       `Saved reports are in ${stateDir()}/reports, the config in ${configPath()}.`
     return { sections: [...r.sections, { id: 'tidy-plugin', text, scope: 'session' as const }] }
   })
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const cwd = await $.session.cwd()
-    if (isDelete(e.command) && touchesProtected(e.command, cwd, home, cfg.protect)) {
-      return {
-        deny:
-          `${$.plugin.name}: deleting in a protected folder (${cfg.protect.join(', ')}) is blocked. ` +
-          'Move it to the trash instead, so it can be undone: `gio trash <path>` (or `trash-put`) on Linux, `trash <path>` on macOS.',
-      }
+    const removal = planRemoval(e.command, cwd, home, cfg, tidyTrash($))
+    if (removal.kind === 'deny') return { deny: `${$.plugin.name}: ${removal.reason}` }
+    if (removal.kind === 'trash') {
+      const ran = await next({ ...e, command: removal.command })
+      void refreshTrash($)
+      return ran
     }
     if (setsCoreWorktree(e.command)) {
       return {
@@ -228,6 +259,25 @@ export const register: Register = on => {
     }
     if (hasSystemd && cfg.memCapGB > 0 && isHeavy(e.command)) {
       return next({ ...e, command: wrapHeavy(e.command, `${$.plugin.root}/bin/tidy-run`, cfg.memCapGB) })
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // Writing over an existing photo or a file in a protected folder destroys it.
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    // Protected folders only: generated images in projects get rewritten all the time.
+    if (isPersonal(e.file_path, home, { ...cfg, protectMedia: false })) {
+      const exists = await $.fs.stat(e.file_path).then(
+        () => true,
+        () => false,
+      )
+      if (exists) {
+        return {
+          deny:
+            `${$.plugin.name}: ${e.file_path.replace(home, '~')} is one of your own files; writing over it would lose it. ` +
+            'Write to a new name, or move the old one to the trash first with tidy-trash.',
+        }
+      }
     }
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -321,6 +371,26 @@ export const register: Register = on => {
             </Box>
           )
         })}
+        <Box flexDirection="column">
+          <Text bold>Recently removed</Text>
+          {v.trashed.length === 0 ? (
+            <Text dimColor>Nothing. Your own files go to the trash, never straight to deletion.</Text>
+          ) : (
+            v.trashed.slice(0, 6).map(t => (
+              <Box justifyContent="space-between">
+                <Text>
+                  {t.path.replace(home, '~').split('/').pop()}
+                  <Text dimColor>
+                    {' '}
+                    {ago(t.at)} · {t.kb >= 1024 ? `${(t.kb / 1024).toFixed(1)} MB` : `${t.kb} KB`}
+                  </Text>
+                </Text>
+                <Button key={`restore-${t.id}`} onPress={() => void restore($, t.id)}>Restore</Button>
+              </Box>
+            ))
+          )}
+          {v.trashed.length > 0 && <Text dimColor>Emptied for good after {cfg.trashDays} days.</Text>}
+        </Box>
         <Text dimColor>Machines and limits: {configPath().replace(home, '~')}</Text>
       </Box>
     )

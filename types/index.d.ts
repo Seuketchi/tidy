@@ -21,7 +21,13 @@ export type Config = {
   deepHours: number
   /** Display names for machines, by host name: { "android-7f3a": "tablet" }. */
   labels: Record<string, string>
+  /** Treat photos and videos as your own files wherever they are. */
+  protectMedia: boolean
+  /** Days before what tidy moved to the trash is emptied for good. */
+  trashDays: number
 }
+
+export type Trashed = { id: string; at: number; path: string; kb: number }
 
 export type Proc = { name: string; mb: number }
 
@@ -55,7 +61,7 @@ export type Machine = {
   errorAt: number
 }
 
-export type Machines = { list: Machine[]; self: string; isBusy: boolean; isScanning: boolean }
+export type Machines = { list: Machine[]; self: string; isBusy: boolean; isScanning: boolean; trashed: Trashed[] }
 
 declare module 'claude-code' {
   interface PluginState {

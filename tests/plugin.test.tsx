@@ -11,8 +11,15 @@ const SAVED = JSON.stringify({
 })
 
 // Answers the plugin's shell calls the way a Linux box with systemd would.
-function engine(on: any, sent: string[], config = '{"hosts":["far"],"protect":["Archive"]}') {
+function engine(
+  on: any,
+  sent: string[],
+  config = '{"hosts":["far"],"protect":["Archive"]}',
+  run?: (argv: string[]) => string | undefined,
+) {
   on('process.run', (_: unknown, e: any) => {
+    const own = run?.(e.argv as string[])
+    if (own !== undefined) return { value: { exitCode: 0, stdout: own, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     const script = String(e.argv?.[2] ?? '')
     const stdout = script.includes('printf %s "$HOME"')
       ? '/home/me'
@@ -46,11 +53,13 @@ const start = async ($: any) => {
   await new Promise<void>(r => setTimeout(() => r(), 100))
 }
 
-test('Bash calls: deletes in protected folders and core.worktree are refused, builds get a cap', async ($, on) => {
+test('Bash calls: your own files go to the trash, other ways of destroying them and core.worktree are refused, builds get a cap', async ($, on) => {
   engine(on, [])
   await start($)
   const del: any = await $.tool.call({ tool: 'Bash', command: 'rm -rf ~/Archive/old' })
-  expect(String(del.deny)).toContain('protected folder')
+  expect(String(del.result?.ran)).toMatch(/bin\/tidy-trash' -rf ~\/Archive\/old$/)
+  const gone: any = await $.tool.call({ tool: 'Bash', command: 'find ~/Pictures -name "*.jpg" -delete' })
+  expect(String(gone.deny)).toContain('tidy-trash')
   const wt: any = await $.tool.call({ tool: 'Bash', command: 'git config core.worktree /tmp/scratch/x' })
   expect(String(wt.deny)).toContain('core.worktree')
   const build: any = await $.tool.call({ tool: 'Bash', command: './gradlew test' })
@@ -116,4 +125,29 @@ test('labels show in the pane, and /tidy takes a label', async ($, on) => {
   expect(r.text).toBe('Starting cleanup of devbox.')
   await new Promise<void>(res => setTimeout(() => res(), 50))
   expect(sent[0]).toContain('Clean up far (over SSH)')
+})
+
+test('Recently removed lists what went to the trash, and Restore puts it back', async ($, on) => {
+  const restored: string[] = []
+  const item = JSON.stringify({ id: '1797480000-IMG_0412.heic', at: Math.floor(Date.now() / 1000) - 120, path: '/home/me/Pictures/IMG_0412.heic', trashed: 'IMG_0412.heic', kb: 3072 })
+  engine(on, [], undefined, argv => {
+    if (!String(argv[0]).endsWith('/tidy-trash')) return undefined
+    if (argv[1] === '--list') return restored.length ? '' : item + '\n'
+    if (argv[1] === '--restore') {
+      restored.push(argv[2]!)
+      return 'restored /home/me/Pictures/IMG_0412.heic\n'
+    }
+    return ''
+  })
+  await start($)
+  const ui = await $.ui.mount({
+    plugin: 'tidy', component: 'Pane', requestId: 'tidy', surface: 'terminal',
+    props: { title: 'Tidy', isFocused: false, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 80 }, view: {} },
+  } as any)
+  expect((await ui.find({ type: 'Text', text: /IMG_0412\.heic/ }))?.text).toContain('3.0 MB')
+  await ui.press({ key: 'restore-1797480000-IMG_0412.heic' })
+  await new Promise<void>(res => setTimeout(() => res(), 50))
+  expect(restored).toEqual(['1797480000-IMG_0412.heic'])
+  expect((await ui.find({ type: 'Text', text: /^Nothing\. Your own files go to the trash/ }))).toBeDefined()
+  await ui.unmount()
 })
