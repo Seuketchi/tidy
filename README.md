@@ -5,8 +5,9 @@ See what is filling your machines, and clean it up safely, from inside Claude Co
 - **A pane beside the chat** with every machine you use: disk and memory bars, processes killed for lack of memory, and how much old build output and how many finished git worktrees could go.
 - **Any machine you can SSH into.** Nothing is installed there: the report script is piped over SSH.
 - **A cleanup that asks first.** `/tidy` (or the pane's **Clean up** button) measures a machine, shows a dry-run list, and deletes only what you pick.
+- **Your own files go to the trash, never straight to deletion.** When Claude runs `rm` on something in Downloads, Desktop, Documents, Pictures, Videos or Music, or on a photo or video anywhere, it moves to the trash instead. The pane lists it under **Recently removed** with **Preview** and **Restore**, and the trash empties what tidy put there after 30 days.
 - **Guards on what Claude runs:**
-  - Deleting in your own folders (Downloads, Desktop, Documents, Pictures, Videos, Music) is refused, with a pointer to the trash instead.
+  - Other ways of destroying your files (`find -delete`, a Python or Node delete, `rsync --delete`, `git clean`, moving them to `/tmp`, writing over them) are refused.
   - `git config core.worktree` is refused. It points a repository at another folder, and when that folder goes away every git command in the repository fails.
   - Builds and test runs (`gradle`, `mvn`, `cargo`, `flutter test`, `npm run build` and the like) run under a memory cap on Linux, so one runaway job dies alone instead of freezing the machine.
 - **Alerts** when a machine runs low on memory, a disk passes 90%, or a process gets killed for lack of memory.
@@ -39,8 +40,10 @@ Every Bash command Claude runs passes the guards first:
 
 ```mermaid
 flowchart LR
-    B["Bash command"] --> G1{"rm in Downloads,<br/>Documents, …?"}
-    G1 -- yes --> N1["refused:<br/>use the trash"]
+    B["Bash command"] --> G0{"rm of your files<br/>or photos?"}
+    G0 -- yes --> T["moved to the trash<br/>Preview / Restore"]
+    G0 -- no --> G1{"other delete of<br/>your files?"}
+    G1 -- yes --> N1["refused"]
     G1 -- no --> G2{"git config<br/>core.worktree?"}
     G2 -- yes --> N2["refused"]
     G2 -- no --> G3{"build or test run?"}
@@ -78,13 +81,24 @@ Removed 191 build folders, 31 unused images and the caches.
 devbox /home: 79% -> 49% full (33 GB -> 77 GB free).
 ```
 
-What a guard says when Claude tries to delete your own files:
+When Claude removes your own files, they land in the pane instead of being gone:
 
 ```text
-tidy: deleting in a protected folder (Desktop, Documents, Downloads,
-Music, Pictures, Videos, Movies, Archive) is blocked. Move it to the
-trash instead, so it can be undone: `gio trash <path>` (or
-`trash-put`) on Linux, `trash <path>` on macOS.
+Recently removed
+card2.jpg                              [ Preview ] [ Restore ]
+2m ago · 1.2 MB · from ~/Downloads
+lease-agreement (1).pdf                [ Preview ] [ Restore ]
+2m ago · 2.3 MB · from ~/Downloads
+Emptied for good after 30 days.
+```
+
+And what a guard says to a delete it can't turn into a move:
+
+```text
+tidy: this would remove your own files (in Desktop, Documents, Downloads,
+Music, Pictures, Videos, Movies, or photos and videos) with no way back.
+Use `tidy-trash <path>…` instead: it moves them to the trash, where they
+can be restored.
 ```
 
 A report from `bin/tidy-report --deep 14 ~/code`, trimmed:
@@ -153,6 +167,8 @@ Everything works with no config. To add machines or change limits, create `~/.co
 | `collectMinutes` | `30` | How often other machines are asked. |
 | `deepHours` | `6` | How often the deep scan runs. |
 | `labels` | `{}` | Display names for machines, by host name: `{ "android-7f3a": "tablet" }`. `/tidy tablet` then works too. |
+| `protectMedia` | `true` | Treat photos and videos as your own files wherever they are. |
+| `trashDays` | `30` | Days before what tidy moved to the trash is emptied for good. |
 
 Changes are read on the next collection, with no restart.
 
@@ -191,13 +207,15 @@ tidy is the safety layer, not a replacement for dedicated cleaners. When these a
 
 ## The scripts on their own
 
-`bin/tidy-report` and `bin/tidy-run` work without Claude Code:
+`bin/tidy-report`, `bin/tidy-run` and `bin/tidy-trash` work without Claude Code:
 
 ```bash
 bin/tidy-report                          # JSON: disks, memory, swap, top memory users, OOM kills
 bin/tidy-report --deep 14 ~/code         # also old build output and finished worktrees under ~/code
 ssh devbox bash -s -- --deep 14 '~' < bin/tidy-report
 bin/tidy-run -m 6G -- ./gradlew test     # run under a 6 GB memory cap (Linux with systemd)
+bin/tidy-trash old-photo.jpg             # to the desktop trash (macOS: ~/.Trash), with a restore list
+bin/tidy-trash --list                    # what tidy put there; --open ID previews, --restore ID puts back
 ```
 
 ## Development
