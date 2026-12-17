@@ -172,6 +172,18 @@ The remote side needs only `bash`, the usual POSIX tools, and `git` for the work
 - **macOS**: reports, the pane, alerts, guards and cleanup. No memory caps, and no out-of-memory kill count, since macOS does not log them the same way.
 - **Windows**: not supported.
 
+## Works with the specialists
+
+tidy is the safety layer, not a replacement for dedicated cleaners. When these are installed, the cleanup uses them to find and preview, then sends what they found through the same dry-run list and trash:
+
+| Tool | For |
+| --- | --- |
+| [gdu](https://github.com/dundee/gdu), [dust](https://github.com/bootandy/dust), [ncdu](https://dev.yorhel.nl/ncdu) | what fills a disk, fast |
+| [kondo](https://github.com/tbillington/kondo) | build folders across many languages |
+| [BleachBit](https://www.bleachbit.org/) | app and system caches it knows are safe to clear |
+| [Czkawka](https://github.com/qarmin/czkawka) | duplicate files and similar photos |
+| [earlyoom](https://github.com/rfjakob/earlyoom) | suggested when a machine keeps running out of memory |
+
 ## What it never does
 
 - Delete anything on its own. Every cleanup goes through a list you approve.
