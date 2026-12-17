@@ -50,30 +50,9 @@ flowchart LR
 
 ## What it looks like
 
-The pane, beside the chat:
+The pane, beside the chat (a real capture from a terminal session, two machines):
 
-```text
-Machines                                        [Collect now] [Scan]
-
-laptop (this machine)                           just now  [Clean up]
-disk                                       38% · 575 GB free
-████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
-memory                                      21.4 GB available
-██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░
-5 killed for lack of memory in 24 h · last: java 5.9 GB
-Can free 24.2 GB of old build output (56 folders), 26 finished worktrees (1.4 GB)
-top: chrome 2.9 GB · claude 1.9 GB · node 0.4 GB
-
-devbox                                           12m ago  [Clean up]
-disk /home                                 79% · 33 GB free
-███████████████████████████████████████████░░░░░░░░░░░
-memory                                       7.3 GB available
-████████████████████████████████░░░░░░░░░░░░░░░░░░░░░░
-Can free 26.0 GB of old build output (191 folders)
-top: figma-linux 3.8 GB · claude 2.5 GB · blender 1.4 GB
-
-Machines and limits: ~/.config/tidy/config.json
-```
+<img src="docs/pane.png" alt="The Tidy pane: two machines, each with disk and memory bars, processes killed for lack of memory, what can be freed, and the top memory users" width="463">
 
 A cleanup with `/tidy devbox`, shortened:
 
