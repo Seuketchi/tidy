@@ -246,7 +246,7 @@ export const register: Register = on => {
     const known = [state.self, ...cfg.hosts]
     const target = byLabel && known.includes(byLabel) ? byLabel : host
     if (!known.includes(target)) {
-      return { text: `"${host}" is not one of your machines: ${known.join(', ')}. Add it to "hosts" in ${configPath()}.` }
+      return { text: `"${host}" is not one of your machines: ${known.join(', ')}. Add it to "hosts" in ${configPath().replace(home, '~')}.` }
     }
     const text = cleanupText(target, state.self)
     // A command's own hook may not submit (it holds the turn): send it just after.
@@ -321,7 +321,7 @@ export const register: Register = on => {
             </Box>
           )
         })}
-        <Text dimColor>Machines and limits: {configPath()}</Text>
+        <Text dimColor>Machines and limits: {configPath().replace(home, '~')}</Text>
       </Box>
     )
   })
