@@ -72,6 +72,9 @@ if [ "${1:-}" = --deep ]; then
       -o -name .dart_tool -o -name .next -o -name .venv -o -name venv \) -prune -print 2>/dev/null
   done | while IFS= read -r d; do
     parent=${d%/*}; name=${d##*/}
+    # Skip tool installs and caches inside hidden folders (~/.npm/_npx/…,
+    # ~/.local/share/…): those are not a project's build output.
+    case "${parent#"$HOME"}/" in */.*/*) continue;; esac
     if git -C "$parent" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
        [ -n "$(git -C "$parent" ls-files -- "$name" 2>/dev/null | head -1)" ]; then continue; fi
     [ -n "$(find "$d" -mtime -"$days" -print 2>/dev/null | head -1)" ] && continue
