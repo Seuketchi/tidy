@@ -69,6 +69,12 @@ async function refreshTrash($: EngineInterface) {
   await update($, machines, v => ({ ...v, trashed }))
 }
 
+// Opens a trashed file in the default viewer without taking it out of the trash.
+async function preview($: EngineInterface, id: string) {
+  const r = await $.process.run([tidyTrash($), '--open', id])
+  if (r.exitCode !== 0) $.ui.toast(r.stderr.trim() || 'Could not open it.', { timeoutMs: 6000 })
+}
+
 async function restore($: EngineInterface, id: string) {
   const r = await $.process.run([tidyTrash($), '--restore', id])
   $.ui.toast(r.exitCode === 0 ? r.stdout.trim().replace(home, '~') : r.stderr.trim().replace(home, '~'), { timeoutMs: 8000 })
@@ -388,7 +394,10 @@ export const register: Register = on => {
                     {ago(t.at)} · {t.kb >= 1024 ? `${(t.kb / 1024).toFixed(1)} MB` : `${t.kb} KB`}
                   </Text>
                 </Text>
-                <Button key={`restore-${t.id}`} onPress={() => void restore($, t.id)}>Restore</Button>
+                <Box gap={1}>
+                  <Button key={`preview-${t.id}`} onPress={() => void preview($, t.id)}>Preview</Button>
+                  <Button key={`restore-${t.id}`} onPress={() => void restore($, t.id)}>Restore</Button>
+                </Box>
               </Box>
             ))
           )}

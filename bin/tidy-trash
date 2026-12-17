@@ -6,6 +6,8 @@
 #   tidy-trash [-r] [-f] [--] PATH…     move each PATH to the trash (rm's -r/-f/-i/-v are accepted and ignored)
 #   tidy-trash --list                    what tidy moved there, newest first (JSON lines)
 #   tidy-trash --restore ID              put one back where it was
+#   tidy-trash --open ID                 open it in the default viewer, still in the trash
+#   tidy-trash --where ID                print where it sits in the trash
 #   tidy-trash --purge DAYS              empty what tidy moved there more than DAYS ago
 #
 # Only what tidy moved is listed or purged; the rest of the trash is left alone.
@@ -62,6 +64,19 @@ case "${1:-}" in
       name=$(printf '%s' "$line" | field trashed)
       [ -e "$FILES/$name" ] || [ -L "$FILES/$name" ] && printf '%s\n' "$line"
     done
+    ;;
+  --where|--open)
+    id=${2:?usage: tidy-trash --where ID}
+    line=$(grep -F "\"id\":\"$(esc "$id")\"" "$LOG" 2>/dev/null | tail -1)
+    name=$(printf '%s' "$line" | field trashed)
+    [ -n "$name" ] && { [ -e "$FILES/$name" ] || [ -L "$FILES/$name" ]; } || { echo "tidy-trash: $id is not in the trash" >&2; exit 1; }
+    if [ "$1" = --where ]; then printf '%s\n' "$FILES/$name"; exit 0; fi
+    # Open it in the default viewer, detached so the caller does not wait.
+    if command -v xdg-open >/dev/null 2>&1; then
+      setsid -f xdg-open "$FILES/$name" >/dev/null 2>&1 || xdg-open "$FILES/$name" >/dev/null 2>&1 &
+    else
+      open "$FILES/$name"
+    fi
     ;;
   --restore)
     id=${2:?usage: tidy-trash --restore ID}

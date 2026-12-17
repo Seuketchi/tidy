@@ -127,12 +127,17 @@ test('labels show in the pane, and /tidy takes a label', async ($, on) => {
   expect(sent[0]).toContain('Clean up far (over SSH)')
 })
 
-test('Recently removed lists what went to the trash, and Restore puts it back', async ($, on) => {
+test('Recently removed lists what went to the trash; Preview opens it, Restore puts it back', async ($, on) => {
   const restored: string[] = []
+  const opened: string[] = []
   const item = JSON.stringify({ id: '1797480000-IMG_0412.heic', at: Math.floor(Date.now() / 1000) - 120, path: '/home/me/Pictures/IMG_0412.heic', trashed: 'IMG_0412.heic', kb: 3072 })
   engine(on, [], undefined, argv => {
     if (!String(argv[0]).endsWith('/tidy-trash')) return undefined
     if (argv[1] === '--list') return restored.length ? '' : item + '\n'
+    if (argv[1] === '--open') {
+      opened.push(argv[2]!)
+      return ''
+    }
     if (argv[1] === '--restore') {
       restored.push(argv[2]!)
       return 'restored /home/me/Pictures/IMG_0412.heic\n'
@@ -145,6 +150,10 @@ test('Recently removed lists what went to the trash, and Restore puts it back', 
     props: { title: 'Tidy', isFocused: false, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 80 }, view: {} },
   } as any)
   expect((await ui.find({ type: 'Text', text: /IMG_0412\.heic/ }))?.text).toContain('3.0 MB')
+  await ui.press({ key: 'preview-1797480000-IMG_0412.heic' })
+  await new Promise<void>(res => setTimeout(() => res(), 50))
+  expect(opened).toEqual(['1797480000-IMG_0412.heic'])
+  expect(restored).toEqual([])
   await ui.press({ key: 'restore-1797480000-IMG_0412.heic' })
   await new Promise<void>(res => setTimeout(() => res(), 50))
   expect(restored).toEqual(['1797480000-IMG_0412.heic'])
