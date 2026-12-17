@@ -26,37 +26,7 @@ For memory, name the process, its parent chain and what started it (`ps -o pid,p
 
 ### Use the specialists when they are installed
 
-Dedicated tools know their job better than a pass with `du`. The report's `tools` list says which are on the machine (`command -v <tool>` elsewhere). Use them to *find* and *preview* only: whatever they turn up still goes through step 3's list, and the person's own files still go to the trash. Never use a tool's own delete (`czkawka_cli -D`, `gdu`'s interactive delete). Each is optional: without it, carry on with `du` and `find`.
-
-**gdu: what fills a disk.** Seconds for a whole home folder, where `du` takes minutes. Its sizes read `54.3 GiB`, which `sort -h` misreads, so normalise first:
-
-```bash
-gdu -n -p -c -x ~ | sed -E 's/^ *([0-9.]+) ([KMGT])iB/\1\2/; s/^ *([0-9.]+) B/\1/' | sort -rh | head -15
-```
-
-`-n` non-interactive, `-p` no progress bar, `-c` no colour, `-x` stay on one filesystem. Run it again on whatever leads the list (`~/.cache`, `~/.local/share`, `~/.config`). `dust -d 2 <dir>` or `ncdu -o - -x <dir>` (JSON) do the same where gdu is missing.
-
-**czkawka_cli: duplicates in the person's own folders.** Pass each folder with its own `-d`, skip small files with `-m`, and write the groups to a file:
-
-```bash
-czkawka_cli dup -d ~/Pictures -d ~/Documents -d ~/Downloads -d ~/Desktop -m 100000 -f /tmp/dups.txt
-```
-
-Exit code 11 means it found duplicates (not an error); the file lists each group with its size. In the list, keep one copy per group and offer the rest to `tidy-trash`. Which to keep: the name without a copy suffix (`_1`, ` (1)`, `copy`), then the one in the folder the person works from (Documents, Downloads) over an archive, then the oldest. `czkawka_cli image -d <dir>` finds similar photos and `czkawka_cli big -d <dir>` the biggest files, the same way.
-
-**bleachbit: app caches it knows are safe to clear.** Preview each cleaner on its own to get its size, and leave out apps that are running (`pgrep -x chrome`, `pgrep -f discord`, `pgrep -f firefox`): their caches are in use.
-
-```bash
-for c in firefox.cache discord.cache thumbnails.cache; do
-  printf '%-18s ' "$c"; bleachbit --preview "$c" | grep 'Disk space to be recovered' | sed 's/.*: //'
-done
-```
-
-`bleachbit --list-cleaners` names them all (browsers, chat apps, `thumbnails`, `java`, `vim` and more). Clean only the picked ones, with `bleachbit --clean <cleaner…>`. Cleaners for `apt`, `journald` and `snap` need root: those go in the sudo bin.
-
-`kondo` lists build folders across many languages; tidy's own deep scan covers the common ones, so it is a bonus.
-
-When one would have helped and is missing, say so in one line with the install command (Debian and Ubuntu: `sudo apt install gdu czkawka-cli bleachbit`; macOS: `brew install gdu czkawka`, as BleachBit has no macOS version), and carry on without it.
+When the report's `tools` list has `gdu`, `dust`, `ncdu`, `czkawka_cli`, `bleachbit` or `kondo`, read `specialists.md` (next to this file) before measuring: tested commands for each, found and previewed only. When one would help and is missing, say so in one line (`sudo apt install gdu czkawka-cli bleachbit`; macOS: `brew install gdu czkawka`) and carry on.
 
 For memory: when the report shows out-of-memory kills and neither `earlyoom` nor `systemd-oomd` is running (`systemctl is-active earlyoom systemd-oomd`), suggest installing `earlyoom`. It frees memory before the machine freezes, all the time, not only while Claude is open.
 
