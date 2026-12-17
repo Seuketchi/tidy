@@ -149,7 +149,8 @@ test('Recently removed lists what went to the trash; Preview opens it, Restore p
     plugin: 'tidy', component: 'Pane', requestId: 'tidy', surface: 'terminal',
     props: { title: 'Tidy', isFocused: false, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 80 }, view: {} },
   } as any)
-  expect((await ui.find({ type: 'Text', text: /IMG_0412\.heic/ }))?.text).toContain('3.0 MB')
+  expect((await ui.find({ type: 'Text', text: /^IMG_0412\.heic$/ }))).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /3\.0 MB · from/ }))?.text).toContain('Pictures')
   await ui.press({ key: 'preview-1797480000-IMG_0412.heic' })
   await new Promise<void>(res => setTimeout(() => res(), 50))
   expect(opened).toEqual(['1797480000-IMG_0412.heic'])

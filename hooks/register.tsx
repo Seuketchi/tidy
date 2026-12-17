@@ -386,18 +386,20 @@ export const register: Register = on => {
             <Text dimColor>Nothing. Your own files go to the trash, never straight to deletion.</Text>
           ) : (
             v.trashed.slice(0, 6).map(t => (
-              <Box justifyContent="space-between">
-                <Text>
-                  {t.path.replace(home, '~').split('/').pop()}
-                  <Text dimColor>
-                    {' '}
-                    {ago(t.at)} · {t.kb >= 1024 ? `${(t.kb / 1024).toFixed(1)} MB` : `${t.kb} KB`}
-                  </Text>
-                </Text>
-                <Box gap={1}>
-                  <Button key={`preview-${t.id}`} onPress={() => void preview($, t.id)}>Preview</Button>
-                  <Button key={`restore-${t.id}`} onPress={() => void restore($, t.id)}>Restore</Button>
+              <Box flexDirection="column">
+                <Box justifyContent="space-between" gap={1}>
+                  <Box flexShrink={1}>
+                    <Text wrap="truncate-middle">{t.path.split('/').pop()}</Text>
+                  </Box>
+                  <Box gap={1} flexShrink={0}>
+                    <Button key={`preview-${t.id}`} onPress={() => void preview($, t.id)}>Preview</Button>
+                    <Button key={`restore-${t.id}`} onPress={() => void restore($, t.id)}>Restore</Button>
+                  </Box>
                 </Box>
+                <Text dimColor wrap="truncate-middle">
+                  {ago(t.at)} · {t.kb >= 1024 ? `${(t.kb / 1024).toFixed(1)} MB` : `${t.kb} KB`} · from{' '}
+                  {t.path.replace(home, '~').split('/').slice(0, -1).join('/') || '/'}
+                </Text>
               </Box>
             ))
           )}
